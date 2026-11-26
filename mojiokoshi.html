@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動画の文字起こし</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 静かな作業道具。字幕の世界から。
+   IDEA: 映像の下に流れる字幕。黒い画面＋字幕の黄色。
+   PICTURE: 動画プレビューと、時刻付きの字幕リストそのもの。
+   COLOUR and TYPE: 白地(夜は墨)、映像枠は黒、アクセントは字幕イエロー。Noto Sans JP。
+   LAYOUT: 上に設定バー、下に動画(左)と文字起こし(右)。600px以下は縦積み。 */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f6f6f3,#121212);--panel:light-dark(#fff,#1c1c1c);
+  --ink:light-dark(#151515,#ececec);--mute:light-dark(#6b6b66,#9a9a94);
+  --line:light-dark(#e2e1db,#2c2c2c);--sub:#ffd400;--subInk:#151515;--screen:#0b0b0b;--err:#d23a2a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+header{padding:20px max(4vw,16px) 8px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+h1{font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0;font-weight:700}
+h1 span{background:var(--sub);color:var(--subInk);padding:0 .25em}
+.note{color:var(--mute);font-size:13px}
+main{padding:8px max(4vw,16px) 40px;max-width:1400px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+label.f{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+select,button{font:inherit;font-size:16px;min-height:44px;border-radius:8px}
+select{padding:0 10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{padding:0 16px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.go{background:var(--sub);color:var(--subInk);border-color:var(--sub);font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+button.live.rec{background:var(--err);border-color:var(--err);color:#fff;font-weight:700}
+.screen .recdot{position:absolute;top:12px;left:12px;background:var(--err);color:#fff;font-size:13px;padding:2px 10px;border-radius:999px;font-variant-numeric:tabular-nums}
+button:focus-visible,select:focus-visible,.drop:focus-visible{outline:3px solid var(--sub);outline-offset:2px}
+.drop{flex:1 1 260px;min-height:44px;border:2px dashed var(--line);border-radius:8px;display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer;color:var(--mute)}
+.drop.on{border-color:var(--sub);background:color-mix(in srgb,var(--sub) 12%,transparent)}
+.drop b{color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status{margin:12px 0 0;display:grid;gap:6px}
+.meter{height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--sub);transition:width .3s}
+#msg{font-size:14px;color:var(--mute);min-height:1.6em}#msg.err{color:var(--err)}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:16px;margin-top:16px;align-items:start}
+.screen{background:var(--screen);border-radius:12px;overflow:hidden;aspect-ratio:16/9;position:relative;display:grid;place-items:center}
+.screen video{width:100%;height:100%;object-fit:contain;display:block}
+.screen p{position:absolute;left:8%;right:8%;bottom:7%;margin:0;text-align:center;font-size:clamp(14px,1.6vw,20px);line-height:1.4;pointer-events:none}
+.screen p span{background:rgba(0,0,0,.72);color:var(--sub);padding:.1em .4em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.screen .empty{color:#8a8a84;font-size:14px;text-align:center;padding:20px}
+.side{position:sticky;top:12px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center}
+.tools .chk{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mute);min-height:44px}
+.tools .chk input{width:18px;height:18px;accent-color:#c9a800}
+.list{background:var(--panel);border:1px solid var(--line);border-radius:12px;max-height:calc(100vh - 140px);min-height:240px;overflow:auto}
+.row{display:grid;grid-template-columns:6.2em minmax(0,1fr);gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row button.t{min-height:32px;padding:0 6px;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;border:0;background:none;color:var(--mute);text-align:left}
+.row button.t:hover{color:var(--ink)}
+.row .x{outline:0;padding:4px 0;white-space:pre-wrap;word-break:break-word}
+.row .x:focus{box-shadow:inset 0 -2px 0 var(--sub)}
+.row.now{background:color-mix(in srgb,var(--sub) 18%,transparent)}
+.placeholder{padding:28px 18px;color:var(--mute);font-size:14px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}.side{position:static}.list{max-height:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>動画</span>の文字起こし</h1>
+  <span class="note">音声はこのPCのブラウザ内だけで処理されます（Whisper）。初回はモデルのダウンロードがあります。</span>
+</header>
+<main>
+  <div class="bar">
+    <label class="drop" id="drop" tabindex="0">
+      <input type="file" id="file" accept="video/*,audio/*" hidden>
+      <span>📁</span><span id="fname">動画・音声ファイルを選ぶ／ドロップ</span>
+    </label>
+    <label class="f">モデル
+      <select id="model">
+        <option value="onnx-community/whisper-base">base（速い・約80MB）</option>
+        <option value="onnx-community/whisper-small" selected>small（バランス・約250MB）</option>
+        <option value="onnx-community/whisper-large-v3-turbo">large-v3-turbo（高精度・GPU向け・約600MB）</option>
+      </select>
+    </label>
+    <label class="f">言語
+      <select id="lang">
+        <option value="japanese" selected>日本語</option>
+        <option value="english">英語</option>
+        <option value="">自動判定</option>
+      </select>
+    </label>
+    <button class="go" id="start" disabled>文字起こし開始</button>
+    <button class="live" id="live">🔴 再生中の音を拾う</button>
+    <button id="stop" disabled>中止</button>
+  </div>
+
+  <div class="status">
+    <div class="meter"><i id="bar"></i></div>
+    <div id="msg">ファイルを選ぶか、「再生中の音を拾う」でYouTubeなどのタブを共有してください。</div>
+  </div>
+
+  <div class="grid">
+    <div class="screen" id="screen">
+      <div class="empty">ここに動画のプレビューが出ます</div>
+    </div>
+    <div class="side">
+      <div class="tools">
+        <button id="copy" disabled>コピー</button>
+        <button id="dlTxt" disabled>.txt 保存</button>
+        <button id="dlSrt" disabled>.srt 保存</button>
+        <label class="chk"><input type="checkbox" id="withTime">タイムスタンプ付きでコピー/保存</label>
+      </div>
+      <div class="list" id="list"><div class="placeholder">文字起こし結果がここに並びます。各行はクリックで修正でき、時刻を押すとその場面に飛びます。</div></div>
+    </div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script type="text/plain" id="workerSrc">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
+env.allowLocalModels = false;
+let asr = null, loadedKey = '', device = 'wasm';
+
+async function pickDevice(){
+  try{
+    if(!navigator.gpu) return {device:'wasm'};
+    const ad = await navigator.gpu.requestAdapter();
+    if(!ad) return {device:'wasm'};
+    return {device:'webgpu', f16: ad.features.has('shader-f16')};
+  }catch(e){ return {device:'wasm'}; }
+}
+
+async function load(model){
+  if(asr && loadedKey === model) return;
+  const d = await pickDevice();
+  const progress_callback = p => {
+    if(p.status === 'progress_total') self.postMessage({type:'dl', progress:p.progress, loaded:p.loaded, total:p.total});
+  };
+  try{
+    if(d.device === 'webgpu'){
+      asr = await pipeline('automatic-speech-recognition', model, {
+        device:'webgpu',
+        dtype:{encoder_model: d.f16 ? 'fp16' : 'fp32', decoder_model_merged:'q4'},
+        progress_callback});
+      device = 'webgpu';
+    } else throw new Error('no gpu');
+  }catch(e){
+    asr = await pipeline('automatic-speech-recognition', model, {device:'wasm', dtype:'q8', progress_callback});
+    device = 'wasm';
+  }
+  loadedKey = model;
+}
+
+// メッセージは届いた順に1つずつ処理する
+let queue = Promise.resolve(), announced = false;
+self.onmessage = e => { const m = e.data; queue = queue.then(() => handle(m)); };
+
+async function handle(m){
+  try{
+    await load(m.model);
+    if(!announced){ announced = true; self.postMessage({type:'ready', device}); }
+    if(m.type !== 'chunk') return;
+    let chunks = [];
+    if(!m.silent){
+      const opts = {task:'transcribe', return_timestamps:true};
+      if(m.language) opts.language = m.language;
+      const out = await asr(m.audio, opts);
+      const off = m.offset, dur = m.audio.length / 16000;
+      chunks = (out.chunks && out.chunks.length ? out.chunks : [{timestamp:[0, dur], text:out.text}])
+        .map(c => ({start: off + (c.timestamp[0] ?? 0), end: off + Math.min(c.timestamp[1] ?? dur, dur), text: (c.text || '').trim()}))
+        .filter(c => c.text);
+    }
+    self.postMessage({type:'seg', id:m.id, end:m.offset + m.audio.length / 16000, chunks});
+  }catch(err){
+    self.postMessage({type:'error', message: String(err && err.message || err)});
+  }
+}
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const SR = 16000;
+let file = null, videoURL = null, worker = null, rows = [], running = false, t0 = 0;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (s, srt) => {
+  const ms = Math.round(s * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return srt ? `${p(h)}:${p(m)}:${p(sec)},${p(ms % 1000, 3)}` : (h ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`);
+};
+const toast = t => { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 1600); };
+const msg = (t, err) => { $('msg').textContent = t; $('msg').classList.toggle('err', !!err); };
+const bar = p => $('bar').style.width = Math.max(0, Math.min(100, p)) + '%';
+
+function setFile(f){
+  if(!f) return;
+  file = f;
+  $('fname').innerHTML = '<b>' + esc(f.name) + '</b>';
+  if(videoURL) URL.revokeObjectURL(videoURL);
+  videoURL = URL.createObjectURL(f);
+  const isAudio = f.type.startsWith('audio');
+  $('screen').innerHTML = (isAudio ? '<audio controls style="width:90%"></audio>' : '<video controls playsinline></video>') + '<p id="cap"></p>';
+  const media = $('screen').querySelector('video,audio');
+  media.src = videoURL;
+  media.addEventListener('timeupdate', onTime);
+  $('start').disabled = running;
+  msg('準備OK。「文字起こし開始」を押してください。');
+}
+
+$('file').addEventListener('change', e => setFile(e.target.files[0]));
+const drop = $('drop');
+drop.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('file').click(); } });
+['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('on'); }));
+['dragleave','drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('on'); }));
+drop.addEventListener('drop', e => setFile(e.dataTransfer.files[0]));
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); if(e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+
+async function decode(f){
+  const buf = await f.arrayBuffer();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({sampleRate: SR});
+  let ab;
+  try{ ab = await ctx.decodeAudioData(buf); } finally { ctx.close(); }
+  const n = ab.length, out = new Float32Array(n);
+  for(let c = 0; c < ab.numberOfChannels; c++){ const d = ab.getChannelData(c); for(let i = 0; i < n; i++) out[i] += d[i] / ab.numberOfChannels; }
+  return out;
+}
+
+// 30秒以内の区切りを、静かな所で切る
+function segment(a){
+  const F = 1600, nf = Math.ceil(a.length / F), rms = new Float32Array(nf);
+  for(let f = 0; f < nf; f++){ let s = 0; const e = Math.min(a.length, (f + 1) * F); for(let i = f * F; i < e; i++) s += a[i] * a[i]; rms[f] = Math.sqrt(s / (e - f * F)); }
+  const segs = []; let start = 0;
+  while(start < a.length){
+    let end;
+    if(a.length - start <= 30 * SR) end = a.length;
+    else{
+      const f0 = Math.floor((start + 20 * SR) / F), f1 = Math.floor((start + 29.5 * SR) / F);
+      let best = f0; for(let f = f0; f <= f1; f++) if(rms[f] < rms[best]) best = f;
+      end = best * F + F / 2;
+    }
+    let peak = 0; for(let f = Math.floor(start / F); f < Math.ceil(end / F); f++) peak = Math.max(peak, rms[f] || 0);
+    segs.push({a: start, b: end, silent: peak < 0.004 || end - start < SR * 0.3});
+    start = end;
+  }
+  return segs;
+}
+
+const HALLU = /^(ご視聴ありがとうございました。?|チャンネル登録(を)?お願いします。?|字幕.*(作成|提供).*)$/;
+
+function render(){
+  if(!rows.length){ $('list').innerHTML = '<div class="placeholder">' + (running ? '処理中…最初の区切りが終わると表示されます。' : '文字が見つかりませんでした。') + '</div>'; return; }
+  $('list').innerHTML = rows.map((r, i) => `<div class="row" data-i="${i}"><button class="t" data-i="${i}">${fmt(r.start)}</button><div class="x" contenteditable="plaintext-only" spellcheck="false" data-i="${i}">${esc(r.text)}</div></div>`).join('');
+}
+function appendRows(newRows){
+  if(!rows.length) $('list').innerHTML = '';
+  const start = rows.length; rows.push(...newRows);
+  $('list').insertAdjacentHTML('beforeend', newRows.map((r, k) => { const i = start + k; return `<div class="row" data-i="${i}"><button class="t" data-i="${i}">${fmt(r.start)}</button><div class="x" contenteditable="plaintext-only" spellcheck="false" data-i="${i}">${esc(r.text)}</div></div>`; }).join(''));
+}
+
+$('list').addEventListener('click', e => {
+  const t = e.target.closest('button.t'); if(!t) return;
+  const media = $('screen').querySelector('video,audio'); if(!media) return;
+  media.currentTime = rows[+t.dataset.i].start; media.play().catch(() => {});
+});
+$('list').addEventListener('input', e => { const x = e.target.closest('.x'); if(x) rows[+x.dataset.i].text = x.textContent; });
+
+let lastNow = -1;
+function onTime(e){
+  const t = e.target.currentTime; let idx = -1;
+  for(let i = 0; i < rows.length; i++){ if(rows[i].start <= t + 0.05 && t < rows[i].end + 0.3) idx = i; if(rows[i].start > t) break; }
+  const cap = $('cap'); if(cap) cap.innerHTML = idx >= 0 ? '<span>' + esc(rows[idx].text) + '</span>' : '';
+  if(idx === lastNow) return;
+  document.querySelectorAll('.row.now').forEach(r => r.classList.remove('now'));
+  const el = document.querySelector(`.row[data-i="${idx}"]`);
+  if(el){ el.classList.add('now'); if(!e.target.paused && !el.contains(document.activeElement)) el.scrollIntoView({block:'nearest'}); }
+  lastNow = idx;
+}
+
+function setRunning(v){
+  running = v;
+  $('start').disabled = v || !file; $('stop').disabled = !v;
+  $('live').disabled = v && job && job.mode !== 'live';
+  $('model').disabled = v; $('lang').disabled = v; $('file').disabled = v;
+  ['copy','dlTxt','dlSrt'].forEach(id => $(id).disabled = v || !rows.length);
+}
+
+function makeWorker(){
+  const src = $('workerSrc').textContent;
+  return new Worker(URL.createObjectURL(new Blob([src], {type:'text/javascript'})), {type:'module'});
+}
+
+// ---- 共通：ワーカーとのやりとり ----
+let job = null; // {mode, sent, done, total, finishing, started, device}
+const devName = () => job && job.device ? (job.device === 'webgpu' ? 'GPU' : 'CPU') : '';
+const fmtRest = s => s < 60 ? Math.ceil(s) + '秒' : Math.ceil(s / 60) + '分';
+
+function ensureWorker(){
+  if(worker) return worker;
+  worker = makeWorker();
+  worker.onmessage = e => {
+    const m = e.data; if(!job) return;
+    if(m.type === 'dl'){
+      if(job.mode === 'file') bar(m.progress);
+      job.dl = `モデルをダウンロード中… ${Math.round(m.progress)}%（${(m.loaded/1e6).toFixed(0)} / ${(m.total/1e6).toFixed(0)} MB・初回のみ）`;
+      if(job.mode === 'file') msg(job.dl); else liveStatus();
+    }
+    else if(m.type === 'ready'){
+      job.device = m.device; job.dl = ''; job.started = performance.now();
+      if(job.mode === 'file'){ bar(0); msg(`文字起こし中…（${devName()}で処理 / 長さ ${fmt(job.total)}）`); } else liveStatus();
+    }
+    else if(m.type === 'seg'){
+      job.done++; job.doneSec = m.end;
+      const good = m.chunks.filter(c => !HALLU.test(c.text));
+      if(good.length){
+        appendRows(good);
+        if(job.mode === 'live'){
+          const cap = $('cap'); if(cap) cap.innerHTML = '<span>' + esc(good[good.length - 1].text) + '</span>';
+          $('list').scrollTop = $('list').scrollHeight;
+        }
+      }
+      if(job.mode === 'file'){
+        bar(m.end / job.total * 100);
+        const el = (performance.now() - job.started) / 1000;
+        msg(`文字起こし中… ${fmt(m.end)} / ${fmt(job.total)}（${devName()}・残り約${fmtRest(el / m.end * (job.total - m.end))}）`);
+      } else liveStatus();
+      if(job.finishing && job.done >= job.sent) finish();
+    }
+    else if(m.type === 'error'){
+      failed('エラー：' + m.message + '（ネット接続を確認するか、モデルを小さくして再試行してください）');
+    }
+  };
+  worker.onerror = e => failed('処理を開始できませんでした：' + (e.message || 'ワーカーエラー') + '。ローカルサーバーかGitHub Pagesで開くと動くことがあります。');
+  return worker;
+}
+
+function sendChunk(audio, offset, silent){
+  const w = ensureWorker();
+  const copy = audio.slice();
+  w.postMessage({type:'chunk', model: job.model, language: job.language, audio: copy, offset, silent, id: job.sent++}, [copy.buffer]);
+}
+
+function beginJob(mode){
+  rows = []; lastNow = -1;
+  job = {mode, sent:0, done:0, total:0, finishing:false, started:0, device:'', dl:'', model:$('model').value, language:$('lang').value};
+  setRunning(true); render(); bar(0);
+  ensureWorker().postMessage({type:'load', model: job.model});
+}
+
+function finish(){
+  const j = job; job = null; setRunning(false);
+  if(!rows.length) render();
+  bar(100);
+  msg(`完了：${rows.length}行。行をクリックすると修正できます。` + (j && j.mode === 'file' ? '' : ''));
+}
+
+function failed(text){
+  stopCapture();
+  if(worker){ worker.terminate(); worker = null; }
+  job = null; setRunning(false); msg(text, true);
+}
+
+// ---- ファイルから ----
+$('start').addEventListener('click', async () => {
+  if(!file || running) return;
+  beginJob('file');
+  let audio;
+  try{
+    msg('音声を取り出しています…');
+    audio = await decode(file);
+  }catch(e){
+    failed('音声を読み込めませんでした。この形式はブラウザが対応していない可能性があります（mp4 / mov / webm / mp3 / m4a / wav がおすすめ）。'); return;
+  }
+  if(!job) return;
+  job.total = audio.length / SR;
+  for(const s of segment(audio)) sendChunk(audio.subarray(s.a, s.b), s.a / SR, s.silent);
+  job.finishing = true;
+  if(job.done >= job.sent) finish();
+});
+
+// ---- 再生中の音（タブ共有）から ----
+let cap = null; // {stream, ctx, node, buf:[], len, offset, timer, t0}
+const WORKLET = `class P extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c[0]){const n=c[0].length,m=new Float32Array(n);for(let k=0;k<c.length;k++){const d=c[k];for(let j=0;j<n;j++)m[j]+=d[j]/c.length}this.port.postMessage(m,[m.buffer])}return true}}registerProcessor('pcm',P);`;
+
+function liveStatus(){
+  if(!job || job.mode !== 'live') return;
+  const recSec = cap ? (performance.now() - cap.t0) / 1000 : job.total;
+  const dot = document.querySelector('.recdot'); if(dot && cap) dot.textContent = '● 録音中 ' + fmt(recSec);
+  if(job.dl){ msg(job.dl + ' ／ 録音は続いています'); return; }
+  const lag = Math.max(0, recSec - (job.doneSec || 0));
+  msg(cap
+    ? `録音中 ${fmt(recSec)} ／ 文字起こし済み ${fmt(job.doneSec || 0)}${job.device ? '（' + devName() + '）' : ''}。約30秒ごとにまとめて文字になります。`
+    : `録音を止めました。残り ${fmt(lag)} 分を文字起こし中…`);
+}
+
+function takeBuffer(){
+  const out = new Float32Array(cap.len); let p = 0;
+  for(const b of cap.buf){ out.set(b, p); p += b.length; }
+  return out;
+}
+
+function onPcm(chunk){
+  if(!cap) return;
+  cap.buf.push(chunk); cap.len += chunk.length;
+  if(cap.len < 31 * SR) return;
+  const all = takeBuffer();
+  const s = segment(all)[0]; // 20〜29.5秒の静かな所で切る
+  sendChunk(all.subarray(0, s.b), cap.offset, s.silent);
+  cap.offset += s.b / SR;
+  const rest = all.slice(s.b);
+  cap.buf = [rest]; cap.len = rest.length;
+}
+
+async function startCapture(){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+    msg('このブラウザでは画面共有が使えません。パソコンのChromeかEdgeで開いてください。', true); return;
+  }
+  let stream;
+  try{
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: {suppressLocalAudioPlayback: false, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+      preferCurrentTab: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include'
+    });
+  }catch(e){ msg('共有がキャンセルされました。', false); return; }
+  const at = stream.getAudioTracks()[0];
+  if(!at){
+    stream.getTracks().forEach(t => t.stop());
+    msg('音声が共有されていません。共有画面で「Chromeタブ」を選び、「タブの音声も共有する」をオンにしてください。', true); return;
+  }
+  beginJob('live');
+  try{
+    const ctx = new AudioContext({sampleRate: SR});
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type:'text/javascript'})));
+    const src = ctx.createMediaStreamSource(new MediaStream([at]));
+    const node = new AudioWorkletNode(ctx, 'pcm');
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    node.port.onmessage = e => onPcm(e.data);
+    cap = {stream, ctx, node, buf: [], len: 0, offset: 0, t0: performance.now(), timer: setInterval(liveStatus, 1000)};
+  }catch(e){
+    stream.getTracks().forEach(t => t.stop());
+    failed('音声の取り込みを開始できませんでした：' + e.message); return;
+  }
+  stream.getTracks().forEach(t => t.addEventListener('ended', () => endCapture()));
+  if(videoURL){ URL.revokeObjectURL(videoURL); videoURL = null; }
+  file = null; $('fname').textContent = '動画・音声ファイルを選ぶ／ドロップ';
+  $('screen').innerHTML = '<video autoplay muted playsinline></video><span class="recdot">● 録音中 00:00</span><p id="cap"></p>';
+  $('screen').querySelector('video').srcObject = stream;
+  $('live').textContent = '⏹ 録音を止める'; $('live').classList.add('rec');
+  liveStatus();
+}
+
+function stopCapture(){
+  if(!cap) return null;
+  const c = cap; cap = null;
+  clearInterval(c.timer);
+  try{ c.node.port.onmessage = null; c.ctx.close(); }catch(e){}
+  c.stream.getTracks().forEach(t => t.stop());
+  $('live').textContent = '🔴 再生中の音を拾う'; $('live').classList.remove('rec');
+  const dot = document.querySelector('.recdot'); if(dot) dot.remove();
+  return c;
+}
+
+// 録音を止めて、残りを文字起こししてから完了
+function endCapture(){
+  const c = cap; if(!c || !job) return;
+  const all = takeBuffer();
+  stopCapture();
+  job.total = c.offset + all.length / SR;
+  if(all.length > SR * 0.3) for(const s of segment(all)) sendChunk(all.subarray(s.a, s.b), c.offset + s.a / SR, s.silent);
+  job.finishing = true;
+  if(job.done >= job.sent) finish(); else liveStatus();
+}
+
+$('live').addEventListener('click', () => {
+  if(cap) endCapture();
+  else if(!running) startCapture();
+});
+
+$('stop').addEventListener('click', () => {
+  stopCapture();
+  if(worker){ worker.terminate(); worker = null; }
+  job = null; setRunning(false); msg(`中止しました（${rows.length}行まで）。`);
+});
+
+const plain = () => rows.map(r => ($('withTime').checked ? `[${fmt(r.start)}] ` : '') + r.text).join('\n');
+const srt = () => rows.map((r, i) => `${i + 1}\n${fmt(r.start, 1)} --> ${fmt(Math.max(r.end, r.start + 0.5), 1)}\n${r.text}\n`).join('\n');
+const baseName = () => (file ? file.name.replace(/\.[^.]+$/, '') : 'transcript');
+function save(text, ext){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + text], {type:'text/plain;charset=utf-8'}));
+  a.download = baseName() + ext; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('copy').addEventListener('click', async () => { try{ await navigator.clipboard.writeText(plain()); toast('コピーしました'); }catch(e){ toast('コピーできませんでした'); } });
+$('dlTxt').addEventListener('click', () => save(plain(), '.txt'));
+$('dlSrt').addEventListener('click', () => save(srt(), '.srt'));
+}
+</script>
+</body>
+</html>
